@@ -8,6 +8,8 @@
 
 #include "StatusTone.h"
 
+#include "BoundedClose.h"
+
 #include "NetCycleProbe.h"
 #include "Reconnect.h"
 #include "Rt21Finder.h"
@@ -883,10 +885,42 @@ void Rt21Driver::closeIo(const QString &reason)
         sentT11InSession = false;
         networkWakeSent = false;
         networkColdBootPending = false;
+#if defined(Q_OS_WIN)
+        // After a sleep, the Edgeport can leave WaitCommEvent pending so that
+        // QSerialPort::close never returns. Wake the port and close it on a
+        // worker thread. If that hangs, abandon the handle and keep going.
+        const QString portName = port->portName();
+        port->setParent(nullptr);
+        QElapsedTimer closeTimer;
+        closeTimer.start();
+        const bool closed = Meridian::closeOnWorker(
+            port,
+            [](QObject *o) {
+                auto *p = static_cast<QSerialPort *>(o);
+                wakeSerialForClose(p);
+                if (p->isOpen())
+                    p->close();
+            },
+            kSerialCloseTimeoutMs);
+        port = nullptr;
+        if (closed) {
+            TrafficLog::instance().recordSession(
+                "NOTE", QByteArray("serial close ") + QByteArray::number(closeTimer.elapsed()) + " ms");
+        } else {
+            TrafficLog::instance().recordSession(
+                "NOTE", QByteArray("serial close hung after ") + QByteArray::number(kSerialCloseTimeoutMs) + " ms on "
+                            + portName.toUtf8() + "; handle abandoned");
+            serialCloseHung = true;
+            if (!retired)
+                setLink(Link::Failed,
+                        QStringLiteral("Closing %1 hung in the USB serial driver. Port abandoned.").arg(portName));
+        }
+#else
         if (port->isOpen())
             port->close();
         port->setParent(nullptr);
         port->deleteLater();
+#endif
         trackTransport(-1);
     }
     io = nullptr;
@@ -919,6 +953,9 @@ void Rt21Driver::connectEndpoint(const RotorEndpoint &next)
         return;
     }
     reconnectTimer->stop();
+    powerGate.cancel();
+    if (powerResumeTimer)
+        powerResumeTimer->stop();
     const quint64 generation = ++linkGeneration;
     endpoint = next;
     bound = true;
@@ -980,14 +1017,17 @@ void Rt21Driver::connectEndpoint(const RotorEndpoint &next)
     beginAttempt();
     const bool opened = serial && serial->open(QIODevice::ReadWrite);
     if (!opened || !serial) {
-        const QString message = (serial && !serial->errorString().isEmpty())
-                                    ? serial->errorString()
-                                    : QStringLiteral("Couldn't open %1.").arg(endpoint.serialPort);
+        QString message = (serial && !serial->errorString().isEmpty())
+                              ? serial->errorString()
+                              : QStringLiteral("Couldn't open %1.").arg(endpoint.serialPort);
+        if (serialCloseHung)
+            message += QStringLiteral(" The last close of this port hung in the driver. Unplug and replug the USB serial adapter.");
         if (serial)
             closeIo(message);
         failLink(message);
         return;
     }
+    serialCloseHung = false;
     bool dtr = false;
     bool rts = false;
     raiseDtrAndRts(serial, &dtr, &rts);
@@ -1005,6 +1045,9 @@ void Rt21Driver::disconnectLink()
         return;
     wantLink = false;
     reconnectTimer->stop();
+    powerGate.cancel();
+    if (powerResumeTimer)
+        powerResumeTimer->stop();
     downSinceMs = -1;
     backoffStep = 0;
     pendingGoto.reset();
@@ -1013,6 +1056,49 @@ void Rt21Driver::disconnectLink()
     closeIo(QStringLiteral("disconnect"));
     moving = false;
     setLink(Link::Off, QStringLiteral("Disconnected"));
+}
+
+void Rt21Driver::suspendForPower()
+{
+    if (retired)
+        return;
+    if (powerResumeTimer)
+        powerResumeTimer->stop();
+    if (powerGate.onSuspend(wantLink && endpoint.configured()) == Meridian::PowerGate::Action::CloseLink) {
+        TrafficLog::instance().recordSession("NOTE", QByteArray("power suspend"));
+        wantLink = false;
+        reconnectTimer->stop();
+        closeIo(QStringLiteral("power suspend"));
+        moving = false;
+        setLink(Link::Off, QStringLiteral("Paused for sleep"));
+    } else {
+        TrafficLog::instance().recordSession("NOTE", QByteArray("power suspend (link idle)"));
+    }
+}
+
+void Rt21Driver::resumeFromPower()
+{
+    if (retired)
+        return;
+    if (powerGate.onResume() != Meridian::PowerGate::Action::Reconnect) {
+        TrafficLog::instance().recordSession("NOTE", QByteArray("power resume (link was idle)"));
+        return;
+    }
+    TrafficLog::instance().recordSession(
+        "NOTE", QByteArray("power resume, reconnect in ") + QByteArray::number(Meridian::PowerGate::kResumeDelayMs)
+                    + " ms");
+    setLink(Link::Connecting, QStringLiteral("Waiting for USB after wake"));
+    if (!powerResumeTimer) {
+        powerResumeTimer = new QTimer(this);
+        powerResumeTimer->setSingleShot(true);
+        connect(powerResumeTimer, &QTimer::timeout, this, [this]() {
+            if (retired || wantLink)
+                return;
+            TrafficLog::instance().recordSession("NOTE", QByteArray("power resume reconnect"));
+            connectEndpoint(endpoint);
+        });
+    }
+    powerResumeTimer->start(Meridian::PowerGate::kResumeDelayMs);
 }
 
 void Rt21Driver::beginAttempt()

@@ -39,6 +39,10 @@ public:
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
+#if defined(Q_OS_WIN)
+    // WM_POWERBROADCAST: close the RT-21 port before sleep, reopen after wake.
+    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
+#endif
 
 private:
     void loadMaps();

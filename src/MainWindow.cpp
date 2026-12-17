@@ -35,6 +35,15 @@
 #include <QShortcut>
 #include <QTimer>
 
+#include <utility>
+
+#if defined(Q_OS_WIN)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
+
 MainWindow::MainWindow(AppConfig initial, QSettings *store, QWidget *parent)
     : QMainWindow(parent)
     , config(std::move(initial))
@@ -583,3 +592,28 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
     }
     QMainWindow::keyPressEvent(event);
 }
+
+#if defined(Q_OS_WIN)
+bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
+{
+    if (eventType == "windows_generic_MSG" && message) {
+        const auto *msg = static_cast<const MSG *>(message);
+        if (msg->message == WM_POWERBROADCAST) {
+            TrafficLog::instance().note(
+                QStringLiteral("power broadcast 0x%1").arg(static_cast<qulonglong>(msg->wParam), 0, 16));
+            if (msg->wParam == PBT_APMSUSPEND) {
+                for (Rt21Driver *driver : std::as_const(drivers)) {
+                    if (driver)
+                        driver->suspendForPower();
+                }
+            } else if (msg->wParam == PBT_APMRESUMEAUTOMATIC || msg->wParam == PBT_APMRESUMESUSPEND) {
+                for (Rt21Driver *driver : std::as_const(drivers)) {
+                    if (driver)
+                        driver->resumeFromPower();
+                }
+            }
+        }
+    }
+    return QMainWindow::nativeEvent(eventType, message, result);
+}
+#endif
