@@ -9,6 +9,7 @@
 #pragma once
 
 #include "AppConfig.h"
+#include "PowerGate.h"
 #include "Rt21Protocol.h"
 #include "Rt21Setup.h"
 
@@ -54,6 +55,10 @@ public:
     void sendCalibrate(bool clockwise);
     void sendPulseHeading(double azimuth);
     void postNote(const QString &note);
+    // Windows sleep and wake. Suspend closes the port so no WaitCommEvent is
+    // left pending across sleep. Resume waits for USB, then reconnects.
+    void suspendForPower();
+    void resumeFromPower();
 
     Link link() const { return link_; }
     bool networkReadOk() const { return networkReadOkThisSession; }
@@ -233,6 +238,11 @@ private:
     QString detail_;
     QTcpSocket *tcp = nullptr;
     QSerialPort *serial = nullptr;
+    Meridian::PowerGate powerGate;
+    QTimer *powerResumeTimer = nullptr;
+    // Set when the last serial close timed out and its handle was abandoned.
+    bool serialCloseHung = false;
+    static constexpr int kSerialCloseTimeoutMs = 2000;
     QIODevice *io = nullptr;
     Rt21::Framer framer;
     QQueue<Job> queue;
