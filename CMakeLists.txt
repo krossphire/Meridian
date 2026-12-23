@@ -31,6 +31,7 @@ add_library(meridian-core STATIC
     src/rotor/Rt21Protocol.cpp
     src/rotor/AppConfig.cpp
     src/rotor/Rt21Driver.cpp
+    src/rotor/BoundedClose.cpp
     src/rotor/TrafficLog.cpp
     src/rotor/Rt21Finder.cpp
     src/rotor/UsbHint.cpp
@@ -153,6 +154,7 @@ meridian_test(tst_sources)
 meridian_test(tst_finder)
 meridian_test(tst_usb)
 meridian_test(tst_driver)
+meridian_test(tst_power)
 meridian_test(tst_globe)
 target_sources(tst_globe PRIVATE src/GlobeWidget.cpp)
 target_link_libraries(tst_globe PRIVATE Qt6::Svg)
