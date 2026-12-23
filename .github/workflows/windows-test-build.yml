@@ -3,7 +3,7 @@
 # does not publish a GitHub release. It also does not launch Meridian, so
 # no rotator command is sent.
 #
-# The download is one zip. Its name is Meridian-1.1.0-<shortsha>-win64.
+# The download is one zip. Its name is Meridian-1.1.1-<shortsha>-win64.
 
 name: Windows test build
 
@@ -43,8 +43,8 @@ jobs:
             throw "CMake project version not found."
           }
           $version = $Matches[1]
-          if ($version -ne "1.1.0") {
-            throw "Refusing to package: CMake version is $version, expected 1.1.0."
+          if ($version -ne "1.1.1") {
+            throw "Refusing to package: CMake version is $version, expected 1.1.1."
           }
           $short = "${{ github.sha }}".Substring(0, 7)
           $folderName = "Meridian-$version-$short-win64"

@@ -31,3 +31,13 @@ The Windows release zip is `Meridian-1.1.0-win64.zip`. It is one zip. `meridian.
 Setup reads the controller. On firmware 4.13.2, each Write button stores that one setting. Firmware 4.14 stays locked: on 4.14.g1 the screen saver and register writes hang serial until a power cycle. The network module can be read over USB or serial. The gateway can be written after that read. Other network settings stay read-only.
 
 Traffic logs go in `logs/` next to the program. Tested with RT-21 firmware 4.13.2.
+
+## 1.1.1
+
+The window title and the About box read 1.1.1.
+
+Fixes a freeze on Windows after sleep and wake, seen when the USB serial driver (Edgeport on COM6) never returned from `close()`. On Windows the serial close now runs `wakeSerialForClose()` and `close()` on a worker thread with a 2000 ms limit. If the close hangs, Meridian logs `NOTE serial close hung after 2000 ms on COMx; handle abandoned`, shows the failure in red, abandons that handle, and stays usable. If a later reopen fails after a hung close, the message adds "Unplug and replug the USB serial adapter."
+
+Meridian now handles the Windows `WM_POWERBROADCAST` suspend and resume messages. On suspend it closes the port cleanly and logs `NOTE power suspend`. On wake it logs `NOTE power resume, reconnect in 4000 ms`, shows amber "Waiting for USB after wake", and reconnects once after 4 s. Linux and macOS serial close is unchanged, and the COM port search is unchanged.
+
+The Windows release zip is `Meridian-1.1.1-win64.zip`. It is one zip. `meridian.exe` and the Qt DLLs are at the top of the zip. There is no zip inside the zip, and no `meridian.ini`.
